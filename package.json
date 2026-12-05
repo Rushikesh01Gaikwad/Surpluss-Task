@@ -1,0 +1,11 @@
+{
+  "name": "reliable-webhook-processor",
+  "private": true,
+  "scripts": {
+    "build:backend": "npm --prefix backend run build",
+    "build:frontend": "npm --prefix frontend run build",
+    "test:unit": "npm --prefix backend run test:unit",
+    "test:integration": "npm --prefix backend run test:integration",
+    "test": "npm --prefix backend test"
+  }
+}
