@@ -3,6 +3,7 @@ import {
   Logger,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { PoolClient } from 'pg';
@@ -38,7 +39,7 @@ export class WorkerService implements OnModuleInit, OnModuleDestroy {
 
   constructor(
     private readonly db: DatabaseService,
-    overrides?: Partial<AppConfig>,
+    @Optional() overrides?: Partial<AppConfig>,
   ) {
     this.config = { ...loadConfig(), ...overrides };
     this.logger = new Logger(`WorkerService:${this.config.workerId}`);

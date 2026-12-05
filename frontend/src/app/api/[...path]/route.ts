@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-const API_INTERNAL_URL =
-  process.env.API_INTERNAL_URL || 'http://localhost:3001';
+const RAW_API_INTERNAL_URL =
+  process.env.API_INTERNAL_URL || 'http://127.0.0.1:3001';
+const API_INTERNAL_URL = RAW_API_INTERNAL_URL.replace(
+  /^(https?:\/\/)localhost(?=(:|\/|$))/i,
+  '$1127.0.0.1',
+);
 
 async function proxyRequest(
   request: NextRequest,
@@ -38,10 +42,12 @@ async function proxyRequest(
       },
     });
   } catch (error) {
+    const err = error as Error & { cause?: { code?: string; message?: string } };
     return NextResponse.json(
       {
         error: 'Failed to reach backend API',
-        detail: (error as Error).message,
+        targetUrl,
+        detail: err.cause?.message || err.cause?.code || err.message,
       },
       { status: 502 },
     );
