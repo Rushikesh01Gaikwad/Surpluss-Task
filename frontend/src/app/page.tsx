@@ -43,17 +43,17 @@ interface Summary {
   processedOrdersCount: number;
 }
 
-const STATUS_BADGE: Record<
+const STATUS_STYLE: Record<
   WebhookStatus | AttemptResult,
   { bg: string; color: string; border: string }
 > = {
-  pending: { bg: '#fff8c5', color: '#7d4e00', border: '#d4a72c' },
-  processing: { bg: '#ddf4ff', color: '#0969da', border: '#54aeff' },
-  running: { bg: '#ddf4ff', color: '#0969da', border: '#54aeff' },
-  completed: { bg: '#dafbe1', color: '#116329', border: '#4ac26b' },
-  succeeded: { bg: '#dafbe1', color: '#116329', border: '#4ac26b' },
-  failed: { bg: '#ffebe9', color: '#cf222e', border: '#ff8182' },
-  crashed: { bg: '#fbefff', color: '#8250df', border: '#c297ff' },
+  pending: { bg: '#fef9c3', color: '#854d0e', border: '#fde047' },
+  processing: { bg: '#dbeafe', color: '#1d4ed8', border: '#93c5fd' },
+  running: { bg: '#dbeafe', color: '#1d4ed8', border: '#93c5fd' },
+  completed: { bg: '#dcfce7', color: '#15803d', border: '#86efac' },
+  succeeded: { bg: '#dcfce7', color: '#15803d', border: '#86efac' },
+  failed: { bg: '#fee2e2', color: '#b91c1c', border: '#fca5a5' },
+  crashed: { bg: '#f3e8ff', color: '#7e22ce', border: '#d8b4fe' },
 };
 
 function formatTime(value: string | null): string {
@@ -63,10 +63,81 @@ function formatTime(value: string | null): string {
 }
 
 function formatDuration(start: string, end: string | null): string {
-  if (!end) return 'in progress';
+  if (!end) return 'running';
   const ms = new Date(end).getTime() - new Date(start).getTime();
   if (!Number.isFinite(ms)) return '-';
   return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(2)}s`;
+}
+
+function StatusBadge({ status }: { status: WebhookStatus | AttemptResult }) {
+  const s = STATUS_STYLE[status];
+  return (
+    <span
+      className="badge"
+      style={{ background: s.bg, color: s.color, borderColor: s.border }}
+    >
+      <span className="badge-dot" />
+      {status}
+    </span>
+  );
+}
+
+function AttemptHistory({
+  eventId,
+  attempts,
+}: {
+  eventId: string;
+  attempts: ProcessingAttempt[];
+}) {
+  return (
+    <div className="history-panel">
+      <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>
+        Attempt History for <code>{eventId}</code>
+      </div>
+      {attempts.length === 0 ? (
+        <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>
+          No processing attempts recorded yet.
+        </div>
+      ) : (
+        <table className="history-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Worker</th>
+              <th>Result</th>
+              <th>Started</th>
+              <th>Finished</th>
+              <th>Duration</th>
+              <th>Error</th>
+            </tr>
+          </thead>
+          <tbody>
+            {attempts.map((att) => (
+              <tr key={att.id}>
+                <td>#{att.attemptNumber}</td>
+                <td>
+                  <code>{att.workerId}</code>
+                </td>
+                <td>
+                  <StatusBadge status={att.result} />
+                </td>
+                <td>{formatTime(att.startedAt)}</td>
+                <td>{formatTime(att.finishedAt)}</td>
+                <td>{formatDuration(att.startedAt, att.finishedAt)}</td>
+                <td
+                  style={{
+                    color: att.errorMessage ? '#b91c1c' : 'var(--text-subtle)',
+                  }}
+                >
+                  {att.errorMessage || '-'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
 }
 
 export default function OperationsPage() {
@@ -87,7 +158,6 @@ export default function OperationsPage() {
   const [error, setError] = useState<string | null>(null);
   const [retryingId, setRetryingId] = useState<string | null>(null);
 
-  // Quick test event form
   const [newEventId, setNewEventId] = useState<string>('');
   const [newOrderId, setNewOrderId] = useState<string>('');
   const [newSimulate, setNewSimulate] = useState<string>('ok');
@@ -160,7 +230,8 @@ export default function OperationsPage() {
     setSending(true);
     setSendFeedback(null);
     const id = newEventId.trim() || `evt_${Date.now()}`;
-    const order = newOrderId.trim() || `ORD-${Math.floor(1000 + Math.random() * 9000)}`;
+    const order =
+      newOrderId.trim() || `ORD-${Math.floor(1000 + Math.random() * 9000)}`;
     try {
       const res = await fetch('/api/webhooks', {
         method: 'POST',
@@ -179,9 +250,7 @@ export default function OperationsPage() {
       if (!res.ok) {
         throw new Error(body.message || `HTTP ${res.status}`);
       }
-      setSendFeedback(
-        `Accepted ${id} (duplicate=${String(body.duplicate)})`,
-      );
+      setSendFeedback(`Accepted ${id} (duplicate=${String(body.duplicate)})`);
       setNewEventId('');
       setNewOrderId('');
       await fetchEvents();
@@ -196,160 +265,128 @@ export default function OperationsPage() {
     setExpandedIds((prev) => ({ ...prev, [eventId]: !prev[eventId] }));
   };
 
+  const kpiCards = [
+    {
+      label: 'Total Events',
+      value: summary.total,
+      sub: 'Unique ingested webhooks',
+      accent: '#334155',
+    },
+    {
+      label: 'Pending',
+      value: summary.pending,
+      sub: 'Queued / waiting retry',
+      accent: '#eab308',
+    },
+    {
+      label: 'Processing',
+      value: summary.processing,
+      sub: 'Active worker leases',
+      accent: '#2563eb',
+    },
+    {
+      label: 'Completed',
+      value: summary.completed,
+      sub: 'Finished cleanly',
+      accent: '#16a34a',
+    },
+    {
+      label: 'Failed',
+      value: summary.failed,
+      sub: 'Needs manual retry',
+      accent: '#dc2626',
+    },
+    {
+      label: 'Processed Orders',
+      value: summary.processedOrdersCount,
+      sub: 'Rows in processed_orders',
+      accent: '#7c3aed',
+    },
+  ];
+
   return (
-    <main style={{ maxWidth: 1200, margin: '0 auto', padding: '24px 16px' }}>
-      <header
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: 12,
-          marginBottom: 20,
-        }}
-      >
+    <main className="ops-shell">
+      <header className="ops-header">
         <div>
-          <h1 style={{ margin: 0, fontSize: 24 }}>
-            Reliable Webhook Processor — Operations
-          </h1>
-          <p style={{ margin: '4px 0 0', color: '#57606a', fontSize: 14 }}>
-            Live event states, worker leases, attempt history, and manual retry
+          <h1>Reliable Webhook Processor</h1>
+          <p>
+            Live webhook ingestion, concurrent worker leases, attempt history,
+            and manual retry
           </p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <label style={{ fontSize: 14, display: 'flex', gap: 6, alignItems: 'center' }}>
+        <div className="ops-header-actions">
+          <label className="live-pill">
             <input
               type="checkbox"
               checked={autoRefresh}
               onChange={(e) => setAutoRefresh(e.target.checked)}
+              style={{ display: 'none' }}
             />
-            Auto-refresh (2s)
+            <span className={`live-dot ${autoRefresh ? '' : 'paused'}`} />
+            {autoRefresh ? 'Live (2s)' : 'Paused'}
           </label>
           <button
             type="button"
+            className="btn"
             onClick={() => void fetchEvents()}
             disabled={loading}
-            style={{
-              padding: '6px 12px',
-              borderRadius: 6,
-              border: '1px solid #d0d7de',
-              background: '#fff',
-              cursor: 'pointer',
-            }}
           >
             {loading ? 'Refreshing...' : 'Refresh'}
           </button>
         </div>
       </header>
 
-      {/* Summary cards */}
-      <section
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-          gap: 12,
-          marginBottom: 20,
-        }}
-      >
-        {[
-          { label: 'Total Events', value: summary.total },
-          { label: 'Pending', value: summary.pending },
-          { label: 'Processing', value: summary.processing },
-          { label: 'Completed', value: summary.completed },
-          { label: 'Failed', value: summary.failed },
-          { label: 'Processed Orders', value: summary.processedOrdersCount },
-        ].map((card) => (
+      {/* Summary KPI Cards */}
+      <section className="kpi-grid">
+        {kpiCards.map((card) => (
           <div
             key={card.label}
-            style={{
-              background: '#fff',
-              border: '1px solid #d0d7de',
-              borderRadius: 8,
-              padding: '12px 14px',
-            }}
+            className="kpi-card"
+            style={{ ['--accent' as string]: card.accent }}
           >
-            <div style={{ fontSize: 12, color: '#57606a' }}>{card.label}</div>
-            <div style={{ fontSize: 22, fontWeight: 600, marginTop: 4 }}>
-              {card.value}
-            </div>
+            <div className="kpi-label">{card.label}</div>
+            <div className="kpi-value">{card.value}</div>
+            <div className="kpi-sub">{card.sub}</div>
           </div>
         ))}
       </section>
 
-      {/* Quick send form */}
-      <section
-        style={{
-          background: '#fff',
-          border: '1px solid #d0d7de',
-          borderRadius: 8,
-          padding: 14,
-          marginBottom: 16,
-        }}
-      >
-        <form
-          onSubmit={handleSendTestEvent}
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 10,
-            alignItems: 'center',
-          }}
-        >
-          <strong style={{ fontSize: 14 }}>Send Webhook:</strong>
+      {/* Quick Send Webhook Panel */}
+      <section className="panel send-panel">
+        <form onSubmit={handleSendTestEvent} className="send-form">
+          <strong style={{ fontSize: 13.5, marginRight: 4 }}>
+            Send Webhook
+          </strong>
           <input
             type="text"
+            className="input"
             placeholder="eventId (auto if blank)"
             value={newEventId}
             onChange={(e) => setNewEventId(e.target.value)}
-            style={{
-              padding: '6px 10px',
-              border: '1px solid #d0d7de',
-              borderRadius: 6,
-              width: 190,
-            }}
+            style={{ width: 185 }}
           />
           <input
             type="text"
+            className="input"
             placeholder="orderId (auto if blank)"
             value={newOrderId}
             onChange={(e) => setNewOrderId(e.target.value)}
-            style={{
-              padding: '6px 10px',
-              border: '1px solid #d0d7de',
-              borderRadius: 6,
-              width: 170,
-            }}
+            style={{ width: 170 }}
           />
           <input
             type="text"
+            className="input"
             placeholder="simulate (ok, slow:5, fail_then_succeed:2, always_fail)"
             value={newSimulate}
             onChange={(e) => setNewSimulate(e.target.value)}
-            style={{
-              padding: '6px 10px',
-              border: '1px solid #d0d7de',
-              borderRadius: 6,
-              width: 240,
-            }}
+            style={{ width: 250 }}
           />
-          <button
-            type="submit"
-            disabled={sending}
-            style={{
-              padding: '6px 14px',
-              borderRadius: 6,
-              border: '1px solid #0969da',
-              background: '#0969da',
-              color: '#fff',
-              cursor: 'pointer',
-              fontWeight: 500,
-            }}
-          >
+          <button type="submit" className="btn btn-primary" disabled={sending}>
             {sending ? 'Sending...' : 'POST /webhooks'}
           </button>
           {sendFeedback && (
-            <span style={{ fontSize: 13, color: '#57606a' }}>
+            <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
               {sendFeedback}
             </span>
           )}
@@ -357,206 +394,147 @@ export default function OperationsPage() {
       </section>
 
       {/* Filters */}
-      <section
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: 10,
-          alignItems: 'center',
-          marginBottom: 12,
-        }}
-      >
-        {(['all', 'pending', 'processing', 'completed', 'failed'] as const).map(
-          (status) => (
-            <button
-              key={status}
-              type="button"
-              onClick={() => setStatusFilter(status)}
-              style={{
-                padding: '5px 12px',
-                borderRadius: 6,
-                border: '1px solid #d0d7de',
-                background: statusFilter === status ? '#1f2328' : '#fff',
-                color: statusFilter === status ? '#fff' : '#1f2328',
-                cursor: 'pointer',
-                fontSize: 13,
-                textTransform: 'capitalize',
-              }}
-            >
-              {status}
-            </button>
-          ),
-        )}
+      <section className="toolbar">
+        <div className="segmented">
+          {(['all', 'pending', 'processing', 'completed', 'failed'] as const).map(
+            (status) => (
+              <button
+                key={status}
+                type="button"
+                className={`seg-btn ${statusFilter === status ? 'active' : ''}`}
+                onClick={() => setStatusFilter(status)}
+              >
+                {status}
+              </button>
+            ),
+          )}
+        </div>
+
         <input
           type="text"
+          className="input"
           placeholder="Filter by eventId or orderId..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          style={{
-            marginLeft: 'auto',
-            padding: '6px 10px',
-            border: '1px solid #d0d7de',
-            borderRadius: 6,
-            width: 250,
-          }}
+          style={{ width: 260 }}
         />
       </section>
 
       {error && (
-        <div
-          style={{
-            background: '#ffebe9',
-            border: '1px solid #ff8182',
-            color: '#cf222e',
-            padding: '10px 14px',
-            borderRadius: 6,
-            marginBottom: 12,
-            fontSize: 14,
-          }}
-        >
+        <div className="error-box" style={{ marginBottom: 14 }}>
           {error}
         </div>
       )}
 
-      {/* Events table */}
-      <div
-        style={{
-          background: '#fff',
-          border: '1px solid #d0d7de',
-          borderRadius: 8,
-          overflowX: 'auto',
-        }}
-      >
-        <table
+      {events.length === 0 ? (
+        <div
+          className="panel"
           style={{
-            width: '100%',
-            borderCollapse: 'collapse',
+            padding: 36,
+            textAlign: 'center',
+            color: 'var(--text-subtle)',
             fontSize: 14,
           }}
         >
-          <thead>
-            <tr style={{ background: '#f6f8fa', textAlign: 'left' }}>
-              <th style={{ padding: '10px 12px', borderBottom: '1px solid #d0d7de' }}>
-                Event
-              </th>
-              <th style={{ padding: '10px 12px', borderBottom: '1px solid #d0d7de' }}>
-                Order
-              </th>
-              <th style={{ padding: '10px 12px', borderBottom: '1px solid #d0d7de' }}>
-                State
-              </th>
-              <th style={{ padding: '10px 12px', borderBottom: '1px solid #d0d7de' }}>
-                Attempts
-              </th>
-              <th style={{ padding: '10px 12px', borderBottom: '1px solid #d0d7de' }}>
-                Error
-              </th>
-              <th style={{ padding: '10px 12px', borderBottom: '1px solid #d0d7de' }}>
-                Timestamps
-              </th>
-              <th style={{ padding: '10px 12px', borderBottom: '1px solid #d0d7de' }}>
-                Actions
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {events.length === 0 ? (
+          No webhook events found. Use the form above to send a test event.
+        </div>
+      ) : (
+        <div className="panel table-wrap">
+          <table className="ops-table">
+            <thead>
               <tr>
-                <td
-                  colSpan={7}
-                  style={{
-                    padding: 24,
-                    textAlign: 'center',
-                    color: '#57606a',
-                  }}
-                >
-                  No webhook events found.
-                </td>
+                <th>Event</th>
+                <th>Order</th>
+                <th>State &amp; Worker</th>
+                <th>Attempts</th>
+                <th>Error</th>
+                <th>Timestamps</th>
+                <th>Actions</th>
               </tr>
-            ) : (
-              events.map((ev) => {
-                const badge = STATUS_BADGE[ev.status];
+            </thead>
+            <tbody>
+              {events.map((ev) => {
                 const isExpanded = !!expandedIds[ev.eventId];
+                const pct = Math.min(
+                  100,
+                  Math.round(
+                    (ev.attemptCount / Math.max(1, ev.maxAttempts)) * 100,
+                  ),
+                );
+                const fillColor =
+                  ev.status === 'completed'
+                    ? '#16a34a'
+                    : ev.status === 'failed'
+                      ? '#dc2626'
+                      : '#2563eb';
                 return (
                   <React.Fragment key={ev.eventId}>
-                    <tr style={{ borderBottom: '1px solid #eaeef2' }}>
-                      <td style={{ padding: '10px 12px', verticalAlign: 'top' }}>
+                    <tr className="event-row">
+                      <td>
                         <div>
                           <code>{ev.eventId}</code>
                         </div>
-                        <div style={{ fontSize: 12, color: '#57606a' }}>
+                        <div
+                          style={{
+                            fontSize: 12,
+                            color: 'var(--text-subtle)',
+                            marginTop: 3,
+                          }}
+                        >
                           {ev.type}
                         </div>
                       </td>
-                      <td style={{ padding: '10px 12px', verticalAlign: 'top' }}>
+                      <td>
                         <code>{ev.orderId}</code>
                       </td>
-                      <td style={{ padding: '10px 12px', verticalAlign: 'top' }}>
-                        <span
-                          style={{
-                            display: 'inline-block',
-                            padding: '2px 8px',
-                            borderRadius: 12,
-                            fontSize: 12,
-                            fontWeight: 600,
-                            background: badge.bg,
-                            color: badge.color,
-                            border: `1px solid ${badge.border}`,
-                          }}
-                        >
-                          {ev.status}
-                        </span>
+                      <td>
+                        <StatusBadge status={ev.status} />
                         {ev.lockedBy && (
                           <div
                             style={{
                               fontSize: 12,
-                              color: '#57606a',
-                              marginTop: 4,
+                              color: 'var(--text-muted)',
+                              marginTop: 5,
                             }}
                           >
                             worker: <code>{ev.lockedBy}</code>
                           </div>
                         )}
                       </td>
-                      <td style={{ padding: '10px 12px', verticalAlign: 'top' }}>
-                        <div>
+                      <td>
+                        <div style={{ fontWeight: 600, fontSize: 13 }}>
                           {ev.attemptCount} / {ev.maxAttempts}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => toggleExpanded(ev.eventId)}
-                          style={{
-                            marginTop: 4,
-                            padding: 0,
-                            border: 'none',
-                            background: 'none',
-                            color: '#0969da',
-                            cursor: 'pointer',
-                            fontSize: 12,
-                          }}
-                        >
-                          {isExpanded
-                            ? `Hide history (${ev.attempts.length})`
-                            : `Show history (${ev.attempts.length})`}
-                        </button>
+                        <div className="progress-track">
+                          <div
+                            className="progress-fill"
+                            style={{ width: `${pct}%`, background: fillColor }}
+                          />
+                        </div>
+                        <div style={{ marginTop: 6 }}>
+                          <button
+                            type="button"
+                            className="link-btn"
+                            onClick={() => toggleExpanded(ev.eventId)}
+                          >
+                            {isExpanded
+                              ? `Hide history (${ev.attempts.length})`
+                              : `Show history (${ev.attempts.length})`}
+                          </button>
+                        </div>
+                      </td>
+                      <td style={{ maxWidth: 260 }}>
+                        {ev.lastError ? (
+                          <div className="error-box">{ev.lastError}</div>
+                        ) : (
+                          <span style={{ color: 'var(--text-subtle)' }}>-</span>
+                        )}
                       </td>
                       <td
                         style={{
-                          padding: '10px 12px',
-                          verticalAlign: 'top',
-                          maxWidth: 280,
-                          color: ev.lastError ? '#cf222e' : '#57606a',
-                          fontSize: 13,
-                        }}
-                      >
-                        {ev.lastError || '-'}
-                      </td>
-                      <td
-                        style={{
-                          padding: '10px 12px',
-                          verticalAlign: 'top',
                           fontSize: 12,
-                          color: '#57606a',
+                          color: 'var(--text-muted)',
+                          whiteSpace: 'nowrap',
                         }}
                       >
                         <div>created: {formatTime(ev.createdAt)}</div>
@@ -567,135 +545,46 @@ export default function OperationsPage() {
                           <div>done: {formatTime(ev.completedAt)}</div>
                         )}
                       </td>
-                      <td style={{ padding: '10px 12px', verticalAlign: 'top' }}>
+                      <td>
                         {ev.status === 'failed' ? (
                           <button
                             type="button"
+                            className="btn btn-danger-outline"
                             onClick={() => void handleManualRetry(ev.eventId)}
                             disabled={retryingId === ev.eventId}
-                            style={{
-                              padding: '5px 10px',
-                              borderRadius: 6,
-                              border: '1px solid #cf222e',
-                              background: '#fff',
-                              color: '#cf222e',
-                              cursor: 'pointer',
-                              fontSize: 12,
-                              fontWeight: 600,
-                            }}
                           >
                             {retryingId === ev.eventId
                               ? 'Retrying...'
                               : 'Manual Retry'}
                           </button>
                         ) : (
-                          <span style={{ fontSize: 12, color: '#57606a' }}>
-                            -
-                          </span>
+                          <span style={{ color: 'var(--text-subtle)' }}>-</span>
                         )}
                       </td>
                     </tr>
                     {isExpanded && (
-                      <tr style={{ background: '#f9fbfd' }}>
+                      <tr>
                         <td
                           colSpan={7}
                           style={{
                             padding: '10px 16px',
-                            borderBottom: '1px solid #d0d7de',
+                            background: 'var(--surface-muted)',
                           }}
                         >
-                          <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
-                            Processing History for <code>{ev.eventId}</code>
-                          </div>
-                          {ev.attempts.length === 0 ? (
-                            <div style={{ fontSize: 12, color: '#57606a' }}>
-                              No processing attempts recorded yet.
-                            </div>
-                          ) : (
-                            <table
-                              style={{
-                                width: '100%',
-                                borderCollapse: 'collapse',
-                                fontSize: 12,
-                              }}
-                            >
-                              <thead>
-                                <tr style={{ textAlign: 'left', color: '#57606a' }}>
-                                  <th style={{ padding: '4px 8px' }}>Attempt #</th>
-                                  <th style={{ padding: '4px 8px' }}>Worker</th>
-                                  <th style={{ padding: '4px 8px' }}>Result</th>
-                                  <th style={{ padding: '4px 8px' }}>Started</th>
-                                  <th style={{ padding: '4px 8px' }}>Finished</th>
-                                  <th style={{ padding: '4px 8px' }}>Duration</th>
-                                  <th style={{ padding: '4px 8px' }}>Error</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {ev.attempts.map((att) => {
-                                  const attBadge = STATUS_BADGE[att.result];
-                                  return (
-                                    <tr
-                                      key={att.id}
-                                      style={{ borderTop: '1px solid #eaeef2' }}
-                                    >
-                                      <td style={{ padding: '5px 8px' }}>
-                                        #{att.attemptNumber}
-                                      </td>
-                                      <td style={{ padding: '5px 8px' }}>
-                                        <code>{att.workerId}</code>
-                                      </td>
-                                      <td style={{ padding: '5px 8px' }}>
-                                        <span
-                                          style={{
-                                            padding: '1px 6px',
-                                            borderRadius: 10,
-                                            background: attBadge.bg,
-                                            color: attBadge.color,
-                                            border: `1px solid ${attBadge.border}`,
-                                            fontWeight: 600,
-                                          }}
-                                        >
-                                          {att.result}
-                                        </span>
-                                      </td>
-                                      <td style={{ padding: '5px 8px' }}>
-                                        {formatTime(att.startedAt)}
-                                      </td>
-                                      <td style={{ padding: '5px 8px' }}>
-                                        {formatTime(att.finishedAt)}
-                                      </td>
-                                      <td style={{ padding: '5px 8px' }}>
-                                        {formatDuration(
-                                          att.startedAt,
-                                          att.finishedAt,
-                                        )}
-                                      </td>
-                                      <td
-                                        style={{
-                                          padding: '5px 8px',
-                                          color: att.errorMessage
-                                            ? '#cf222e'
-                                            : '#57606a',
-                                        }}
-                                      >
-                                        {att.errorMessage || '-'}
-                                      </td>
-                                    </tr>
-                                  );
-                                })}
-                              </tbody>
-                            </table>
-                          )}
+                          <AttemptHistory
+                            eventId={ev.eventId}
+                            attempts={ev.attempts}
+                          />
                         </td>
                       </tr>
                     )}
                   </React.Fragment>
                 );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </main>
   );
 }
